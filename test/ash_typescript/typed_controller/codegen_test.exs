@@ -921,6 +921,49 @@ defmodule AshTypescript.TypedController.CodegenTest do
     end
   end
 
+  describe "cross-controller name collision resolution" do
+    setup do
+      prev_controllers = Application.get_env(:ash_typescript, :typed_controllers)
+
+      Application.put_env(:ash_typescript, :typed_controllers, [
+        AshTypescript.Test.CrossControllerCollision.GlobalItems,
+        AshTypescript.Test.CrossControllerCollision.RegionItems,
+        AshTypescript.Test.CrossControllerCollision.UniqueAction
+      ])
+
+      typescript =
+        CodegenTestHelper.generate_controller_content(
+          router: AshTypescript.Test.CrossControllerCollisionRouter
+        )
+
+      on_exit(fn -> reset_env(:typed_controllers, prev_controllers) end)
+
+      %{typescript: typescript}
+    end
+
+    test "prefixes colliding path helpers with namespace", %{typescript: typescript} do
+      assert String.contains?(typescript, "export function globalItemsIndexPath(")
+      assert String.contains?(typescript, "export function regionItemsIndexPath(")
+      assert String.contains?(typescript, "export function globalItemsCreatePath(")
+      assert String.contains?(typescript, "export function regionItemsCreatePath(")
+    end
+
+    test "does not generate unprefixed helpers for colliding names", %{typescript: typescript} do
+      refute Regex.match?(~r/export function indexPath\(/, typescript)
+      refute Regex.match?(~r/export function createPath\(/, typescript)
+    end
+
+    test "keeps short names for non-colliding actions", %{typescript: typescript} do
+      assert String.contains?(typescript, "export function dashboardPath(")
+      refute String.contains?(typescript, "uniqueDashboardPath")
+    end
+
+    test "prefixes colliding action functions with namespace", %{typescript: typescript} do
+      assert String.contains?(typescript, "export async function globalItemsCreate(")
+      assert String.contains?(typescript, "export async function regionItemsCreate(")
+    end
+  end
+
   defp reset_env(key, nil), do: Application.delete_env(:ash_typescript, key)
   defp reset_env(key, value), do: Application.put_env(:ash_typescript, key, value)
 end

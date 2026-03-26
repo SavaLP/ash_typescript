@@ -21,16 +21,49 @@ defmodule AshTypescript.TypedController.Codegen do
 
   @doc false
   def resolve_route_infos(router, routes_config) do
-    if router do
-      Code.ensure_loaded(router)
+    route_infos =
+      if router do
+        Code.ensure_loaded(router)
 
-      if function_exported?(router, :__routes__, 0) do
-        RouterIntrospector.introspect(router, routes_config)
+        if function_exported?(router, :__routes__, 0) do
+          RouterIntrospector.introspect(router, routes_config)
+        else
+          build_route_infos_without_router(routes_config)
+        end
       else
         build_route_infos_without_router(routes_config)
       end
+
+    resolve_cross_controller_collisions(route_infos)
+  end
+
+  # When different typed controllers define routes with the same action name
+  # (e.g. :create in both GlobalOrg and RegionOrg controllers), and neither
+  # has a scope_prefix from multi-mount detection, the generated function names
+  # collide (two `createPath` functions). This function detects those collisions
+  # and sets scope_prefix from the controller's namespace to disambiguate.
+  defp resolve_cross_controller_collisions(route_infos) do
+    colliding_keys =
+      route_infos
+      |> Enum.group_by(fn info -> {info.route.name, info.scope_prefix} end)
+      |> Enum.filter(fn {{_name, prefix}, infos} -> is_nil(prefix) and length(infos) > 1 end)
+      |> Enum.map(fn {key, _infos} -> key end)
+      |> MapSet.new()
+
+    if MapSet.size(colliding_keys) == 0 do
+      route_infos
     else
-      build_route_infos_without_router(routes_config)
+      Enum.map(route_infos, fn info ->
+        if is_nil(info.scope_prefix) and
+             MapSet.member?(colliding_keys, {info.route.name, nil}) do
+          namespace =
+            RouteConfigCollector.resolve_route_namespace(info.route, info.source_module)
+
+          if namespace, do: %{info | scope_prefix: namespace}, else: info
+        else
+          info
+        end
+      end)
     end
   end
 
